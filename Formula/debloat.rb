@@ -23,7 +23,7 @@
 class Debloat < Formula
   desc "Disable unnecessary macOS system daemons (no SIP disable needed)"
   homepage "https://github.com/gretel/homebrew-sdr"
-  url "https://raw.githubusercontent.com/gretel/homebrew-sdr/main/debloat.sh"
+  url "https://raw.githubusercontent.com/gretel/homebrew-sdr/master/debloat.sh"
   version "1.0.0"
   sha256 "9df049c437c382acf1643fb94f97fee189c4307ec9febf63427450771196d068"
   license "MIT"
