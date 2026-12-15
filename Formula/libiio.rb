@@ -7,25 +7,23 @@
 class Libiio < Formula
   desc "Library for interfacing with IIO devices"
   homepage "https://github.com/analogdevicesinc/libiio"
-  url "https://github.com/analogdevicesinc/libiio/archive/refs/tags/v0.26.tar.gz"
-  sha256 "fb445fb860ef1248759f45d4273a4eff360534480ec87af64c6b8db3b99be7e5"
+  url "https://github.com/analogdevicesinc/libiio/archive/refs/tags/v1.0.0.tar.gz"
+  sha256 "b4289bf9971f4a193c8c5f7fb40fbd4bd3f33654936b960b9539c7f2b484e44a"
   license "LGPL-2.1-or-later"
   head "https://github.com/analogdevicesinc/libiio.git", branch: "main"
 
   livecheck do
     url :stable
     strategy :github_latest
-    # Match any vX.Y.Z tag. libiio's `main` branch is project(VERSION 1.0)
-    # with no v1.x tag yet (last tagged release: v0.26). When v1.x ships,
-    # livecheck will flag this formula -- the v1.x ABI is an
-    # API-incompatible rewrite, so the bump requires a manual review of
-    # consumers (libad9361-iio, gr-iio, SoapyPlutoSDR) before applying.
+    # Match any vX.Y.Z tag. v1.x breaks the v0.x API/ABI; the compat shim
+    # keeps v0 consumers running, but any bump needs a consumer review.
     regex(/^v?(\d+(?:\.\d+)+)$/i)
   end
 
   depends_on "cmake" => :build
   depends_on "pkgconf" => :build
   depends_on "libusb"
+  depends_on "zstd"
 
   uses_from_macos "libxml2"
 
@@ -47,44 +45,56 @@ class Libiio < Formula
       -DWITH_NETWORK_BACKEND=ON
       -DWITH_USB_BACKEND=ON
       -DWITH_XML_BACKEND=ON
+      -DLIBIIO_COMPAT=ON
+      -DWITH_IIOD_V0_COMPAT=ON
     ]
 
-    # Enable compat mode when building from HEAD (v1.x rewrite on main)
-    # so API consumers expecting v0.26 keep working. Stable v0.26 is the
-    # baseline and has no compat flag.
-    args << "-DLIBIIO_COMPAT=ON" if build.head?
+    # utils/ (and examples/) hardcode @executable_path/../.. on macOS, which
+    # assumes a framework layout. For a plain install the libraries live in
+    # ../lib, so the tools otherwise fail to load libiio.1.dylib.
+    inreplace "utils/CMakeLists.txt", '@executable_path/../..', '@executable_path/../lib'
+    inreplace "examples/CMakeLists.txt", '@executable_path/../..', '@executable_path/../lib'
 
-    # libiio v0.26 declares cmake_minimum_required(VERSION 2.8.7); CMake 4
-    # dropped support for policies below 3.5, so pass the compatibility
-    # floor. The libiio v1.x rewrite on main raises this to 3.10 and the
-    # workaround can be dropped once we move to a v1.x tagged release.
-    args << "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+    # Two upstream macOS bugs in the v1.0.0 compat shim:
+    #  - LIBIIO1_NAME is hardcoded to an iio.framework path even with
+    #    OSX_FRAMEWORK=OFF, so the compat library cannot dlopen libiio.1.
+    #  - the atexit(compat_lib_exit) hook calls into the compat library
+    #    after a consumer has dlclosed it (SoapySDR unloads its modules at
+    #    exit), which crashes; a destructor runs at unload instead.
+    inreplace "CMakeLists.txt",
+              '"iio.framework/Versions/${PROJECT_VERSION}/iio"',
+              '"${CMAKE_INSTALL_PREFIX}/lib/libiio.${PROJECT_VERSION_MAJOR}.dylib"'
+    inreplace "compat.c",
+              "static void compat_lib_exit(void)",
+              "static void __attribute__((destructor)) compat_lib_exit(void)"
+    inreplace "compat.c",
+              "\tiio_dlclose(compat_lib_ptr->lib);",
+              "\tif (!compat_lib_ptr) return;\n\tiio_dlclose(compat_lib_ptr->lib);"
+    inreplace "compat.c",
+              "\tatexit(compat_lib_exit);",
+              "\t/* destructor attribute runs at unload; no atexit hook */"
 
     system "cmake", "-S", ".", "-B", "build", *args, *std_cmake_args
     system "cmake", "--build", "build"
     system "cmake", "--install", "build"
 
-    # Framework compat shim for libiio-sys Rust crate
-    # build.rs hardcodes -framework iio on macOS (not pkg-config).
-    # Remove when upstream adopts pkg-config.
+    # Framework compat shim for the Rust libiio-sys crate (v0.25 ABI).
+    # Its build.rs hardcodes -framework iio on macOS (not pkg-config), so
+    # the shim must resolve to the v0.x compat library, not libiio.1.
     (frameworks/"iio.framework").mkpath
-    ln_sf lib/shared_library("libiio"), frameworks/"iio.framework/iio"
+    ln_sf lib/"libiio.so.0", frameworks/"iio.framework/iio"
   end
 
   test do
-    # Compile and link a tiny C program against libiio. This exercises
-    # header resolution, link, and the iio_create_default_context entry
-    # point. With no IIO hardware attached, the call returns NULL which
-    # we treat as success (we still loaded the lib).
+    # Compile and link a tiny C program against the v1.0 API. With no IIO
+    # hardware attached, the version getters are still callable on a NULL
+    # context.
     (testpath/"test.c").write <<~C
-      #include <iio.h>
+      #include <iio/iio.h>
       #include <stdio.h>
       int main(void) {
-          /* Calling without context creation: just verify the library
-             initialised by querying its build flags. */
-          unsigned int major, minor;
-          char tag[8];
-          iio_library_get_version(&major, &minor, tag);
+          unsigned int major = iio_context_get_version_major(NULL);
+          unsigned int minor = iio_context_get_version_minor(NULL);
           printf("libiio %u.%u\\n", major, minor);
           return 0;
       }
@@ -95,6 +105,6 @@ class Libiio < Formula
                    "-L#{lib}", "-liio",
                    "-o", "test"
     output = shell_output("./test")
-    assert_match "libiio 0.", output
+    assert_match "libiio 1.", output
   end
 end

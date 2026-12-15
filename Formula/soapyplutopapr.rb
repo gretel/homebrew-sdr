@@ -35,13 +35,20 @@ class Soapyplutopapr < Formula
   depends_on "cmake" => :build
   depends_on "libad9361-iio"
   depends_on "libiio"
+  depends_on "libiio-v0-headers"
   depends_on "libusb"
   depends_on "soapysdr"
 
   def install
+    # SoapyPlutoPAPR still uses the libiio v0 API (iio_buffer_refill,
+    # iio_channel_attr_read_longlong, ...). Compile against the v0.26
+    # headers and link libiio's v0 compatibility library (libiio.so.0),
+    # which forwards every call to libiio.1 at runtime.
     args = %W[
       -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       -DSoapySDR_DIR=#{Formula["soapysdr"].opt_lib}/cmake/SoapySDR
+      -DLIBIIO_INCLUDE_DIR=#{Formula["libiio-v0-headers"].opt_include}
+      -DLIBIIO_LIBRARY=#{Formula["libiio"].opt_lib}/libiio.so.0
     ]
 
     system "cmake", "-S", ".", "-B", "build", *args, *std_cmake_args

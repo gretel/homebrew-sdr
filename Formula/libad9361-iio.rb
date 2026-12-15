@@ -6,8 +6,11 @@
 class Libad9361Iio < Formula
   desc "IIO AD9361 library for Analog Devices PlutoSDR and ADALM-PLUTO"
   homepage "https://github.com/analogdevicesinc/libad9361-iio"
-  url "https://github.com/analogdevicesinc/libad9361-iio/archive/refs/tags/v0.4.0.tar.gz"
-  sha256 "f4976a1317a0b7cf84727d068be5a52c070539ca7301f0160b0677a429538d87"
+  # libiio v1.0 port on main (7d8e7ca, 2026-10-23). The v0.4.0 tag is
+  # written against libiio v0.26; main requires the libiio 1.0 API.
+  url "https://github.com/analogdevicesinc/libad9361-iio.git",
+      revision: "7d8e7cadd07636cafb7a87d6bcdcc4dd4fcca9b3"
+  version "0.4.0+git.20261023"
   license "LGPL-2.1-or-later"
   head "https://github.com/analogdevicesinc/libad9361-iio.git", branch: "main"
 
@@ -50,7 +53,7 @@ class Libad9361Iio < Formula
     # header resolution, libiio + libad9361 link, and verifies the
     # ad9361 symbol table is accessible.
     (testpath/"test.c").write <<~C
-      #include <iio.h>
+      #include <iio/iio.h>
       #include <ad9361.h>
       #include <stdio.h>
       /* Take the address of an ad9361 symbol so the linker pulls the
