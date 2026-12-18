@@ -9,16 +9,13 @@
 # need to know which keg is active.
 #
 # Default `brew install` builds pothosware/SoapyUHD (upstream), pinned
-# by SHA for reproducibility. Pothosware master is pre-fork baseline:
-# C++14, Boost-dependent, no BUILD_SOAPY_SUPPORT toggle, missing the
-# gretel-only commits (UHD 4.10 mtu kwarg, channel-count cache, etc.).
-# It needs three Homebrew-side workarounds (CMake 4 policy, C++17 bump
-# for UHD 4.10 headers, missing boost/lexical_cast.hpp include).
+# by SHA for reproducibility. Upstream master is C++17, Boost-free, has
+# explicit BUILD_UHD_SUPPORT / BUILD_SOAPY_SUPPORT toggles, and supports
+# UHD 4.11.
 #
-# `brew install --HEAD` builds gretel/SoapyUHD dev, the modernized
-# fork (C++20, Boost-free, target-scoped CMake, UHD 4.10 native, post
-# 76f6923 hot-path channel-count cache). No inreplace patches needed
-# in the fork build path.
+# `brew install --HEAD` builds gretel/SoapyUHD dev, the modernized fork
+# (C++20, target-scoped CMake, UHD 4.10 native, post-76f6923 hot-path
+# channel-count cache).
 #
 # This formula is intentionally tap-only by design: the parse-time
 # `Formula[...].any_version_installed?` conditional below is not
@@ -31,18 +28,14 @@ class Soapyuhd < Formula
   desc "SoapySDR plugin for UHD/USRP devices"
   homepage "https://github.com/pothosware/SoapyUHD"
   license "GPL-3.0-or-later"
-  revision 3
+  revision 4
 
   stable do
-    # Upstream master tip post-0.4.1, pinned by SHA so the
-    # default install is reproducible across upstream pushes.
-    url "https://github.com/pothosware/SoapyUHD/archive/2a5d381f68fd05d5b3c0e7db56c36892ea99b4ae.tar.gz"
+    # Upstream master tip post-0.4.2, pinned by SHA so the default
+    # install is reproducible across upstream pushes.
+    url "https://github.com/pothosware/SoapyUHD/archive/fd3df587c84c5ba250741f7633672de17d7e95bf.tar.gz"
     version "0.4.2"
-    sha256 "a28c38123d9b96d54834acab54a839372bbb1ba456bfa34233bfad079333c170"
-
-    # Upstream still uses boost::lexical_cast / boost::format /
-    # boost::bind. The gretel HEAD fork has purged Boost entirely.
-    depends_on "boost"
+    sha256 "6d9a48817c1bf7e8a56edb5812abba9c4507b7acb5702b821f964723344104df"
   end
 
   head do
@@ -68,61 +61,42 @@ class Soapyuhd < Formula
   end
 
   def install
-    if build.stable?
-      # Pothosware master pins CMAKE_CXX_STANDARD 14 -- UHD 4.10
-      # headers need at least C++17 (std::optional, std::is_same_v).
-      inreplace "CMakeLists.txt",
-                "set(CMAKE_CXX_STANDARD 14)",
-                "set(CMAKE_CXX_STANDARD 17)"
-
-      # SoapyUHDDevice.cpp uses boost::lexical_cast but relies on a
-      # transitive include newer Boost no longer ships.
+    # UHD 4.11.0.0's log_add.hpp includes <uhd/utils/log_add_impl.hpp>,
+    # but that header is missing from the installed headers (fixed
+    # upstream after v4.11.0.0). Add the declaration locally when the
+    # active uhd / uhd-oc keg does not ship it.
+    active_uhd = if Formula["gretel/sdr/uhd-oc"].any_version_installed?
+      Formula["gretel/sdr/uhd-oc"]
+    else
+      Formula["uhd"]
+    end
+    unless File.exist?("#{active_uhd.opt_include}/uhd/utils/log_add_impl.hpp")
       inreplace "SoapyUHDDevice.cpp",
-                "#include <iostream>",
-                "#include <iostream>\n#include <boost/lexical_cast.hpp>"
+                "#include <uhd/utils/log_add.hpp>",
+                "#include <uhd/utils/log.hpp>\n" \
+                "#include <functional>\n" \
+                "namespace uhd { namespace log {\n" \
+                "using log_fn_t = std::function<void(const uhd::log::detail::logging_info&)>;\n" \
+                "UHD_API void add_logger(const std::string& key, log_fn_t logger_fn);\n" \
+                "} }"
     end
 
     # No UHD_DIR / UHD_INCLUDE_DIRS / UHD_LIBRARIES override: the
     # active uhd / uhd-oc keg is on CMAKE_PREFIX_PATH automatically
     # via Homebrew's superenv, so `find_package(UHD NO_MODULE)`
     # resolves against `<keg>/lib/cmake/uhd/UHDConfig.cmake` directly.
+    # BUILD_SOAPY_SUPPORT=OFF: the soapySupport target (UHD<-Soapy)
+    # installs into ${UHD_ROOT}/lib/uhd/modules outside our keg
+    # sandbox, writing into the uhd / uhd-oc keg. SoapySDR consumers
+    # only need uhdSupport (Soapy<-UHD).
     args = std_cmake_args + %W[
       -DSoapySDR_DIR=#{Formula["soapysdr"].opt_lib}/cmake/SoapySDR
+      -DBUILD_SOAPY_SUPPORT=OFF
     ]
 
-    if build.stable?
-      # Pothosware's `cmake_minimum_required(VERSION 2.8.12...3.10)`
-      # is rejected by CMake 4 -- pass the compatibility floor.
-      boost = Formula["boost"]
-      args += %W[
-        -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-        -DBOOST_ROOT=#{boost.opt_prefix}
-        -DBoost_NO_SYSTEM_PATHS=ON
-        -DBoost_NO_BOOST_CMAKE=OFF
-        -DCMAKE_POLICY_DEFAULT_CMP0167=NEW
-      ]
-    else
-      # Gretel fork added BUILD_SOAPY_SUPPORT toggle in 6463fb0. The
-      # soapySupport target (UHD<-Soapy) installs into
-      # ${UHD_ROOT}/lib/uhd/modules outside our keg sandbox, writing
-      # into the uhd / uhd-oc keg. SoapySDR consumers only need
-      # uhdSupport (Soapy<-UHD).
-      args << "-DBUILD_SOAPY_SUPPORT=OFF"
-    end
-
     system "cmake", "-S", ".", "-B", "build", *args
-
-    if build.stable?
-      # Pothosware has no BUILD_SOAPY_SUPPORT toggle, so build only
-      # the uhdSupport target and install the module by hand.
-      # SOAPY_SDR_MODULE_UTIL produces `libuhdSupport.so` on macOS too
-      # (SoapySDR forces .so suffix for cross-platform module loading).
-      system "cmake", "--build", "build", "--target", "uhdSupport"
-      (lib/"SoapySDR/modules0.8").install "build/libuhdSupport.so"
-    else
-      system "cmake", "--build", "build"
-      system "cmake", "--install", "build"
-    end
+    system "cmake", "--build", "build"
+    system "cmake", "--install", "build"
   end
 
   def caveats
@@ -139,9 +113,9 @@ class Soapyuhd < Formula
 
       Same applies to any other consumer of libuhd (gnuradio, etc.).
 
-      Default install builds pothosware/SoapyUHD upstream (pre-fork
-      baseline). To use the gretel fork (C++20, Boost-free, UHD 4.10
-      modernization, post-76f6923 hot-path optimizations):
+      Default install builds pothosware/SoapyUHD upstream master pinned
+      by SHA (post-0.4.2, UHD 4.11 support). To use the gretel fork
+      (C++20, Boost-free, post-76f6923 hot-path optimizations):
 
         brew install --HEAD gretel/sdr/soapyuhd
     EOS
