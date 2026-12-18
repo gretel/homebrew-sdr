@@ -25,7 +25,7 @@ class Debloat < Formula
   homepage "https://github.com/gretel/homebrew-sdr"
   url "https://raw.githubusercontent.com/gretel/homebrew-sdr/master/debloat.sh"
   version "1.0.0"
-  sha256 "9df049c437c382acf1643fb94f97fee189c4307ec9febf63427450771196d068"
+  sha256 "9117f381704da5f28fda9287a8bf206b203fa1bcf49e00d633d582d2cd912792"
   license "MIT"
 
   depends_on macos: :ventura
