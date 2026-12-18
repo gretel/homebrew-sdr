@@ -15,8 +15,8 @@ class UhdOc < Formula
 
   desc "UHD with AD9361 overclock patch (122.88 MS/s)"
   homepage "https://files.ettus.com/manual/"
-  url "https://github.com/EttusResearch/uhd/archive/refs/tags/v4.10.0.0.tar.gz"
-  sha256 "a9c66b52abcd586b513999f3a52345807b7551d01efac8c98eed813838be0297"
+  url "https://github.com/EttusResearch/uhd/archive/refs/tags/v4.11.0.0.tar.gz"
+  sha256 "1e53faec13ea2be9dd8f765956157d1434f41fa0a124fac8f7b2340f8445b026"
   license all_of: [
     "GPL-3.0-or-later",
     "LGPL-3.0-or-later",
@@ -24,7 +24,6 @@ class UhdOc < Formula
     "BSD-3-Clause",
     "Apache-2.0",
   ]
-  revision 1
   compatibility_version 1
   head "https://github.com/EttusResearch/uhd.git", branch: "master"
 
@@ -34,15 +33,15 @@ class UhdOc < Formula
   end
 
   depends_on "cmake" => :build
-  depends_on "doxygen" => :build
   depends_on "pkgconf" => :build
+  depends_on "abseil"
   depends_on "boost"
+  depends_on "grpc"
   depends_on "libusb"
-  depends_on "python@3.14"
+  depends_on "protobuf"
+  depends_on "python@3.15"
 
-  on_linux do
-    depends_on "ncurses"
-  end
+  uses_from_macos "ncurses"
 
   conflicts_with "uhd",
     because: "both install libuhd, uhd_usrp_probe, and the same UHD headers"
@@ -51,13 +50,13 @@ class UhdOc < Formula
                 extra_packages: "mako"
 
   resource "mako" do
-    url "https://files.pythonhosted.org/packages/00/62/791b31e69ae182791ec67f04850f2f062716bbd205483d63a215f3e062d3/mako-1.3.12.tar.gz"
-    sha256 "9f778e93289bd410bb35daadeb4fc66d95a746f0b75777b942088b7fd7af550a"
+    url "https://files.pythonhosted.org/packages/5a/09/e07c4b5579a79f4b16f8d4f29f6c54514ac787c4ad506b8c4f28a0e6b0bf/mako-1.4.3.tar.gz"
+    sha256 "cd6537fe88d5fec315c55c2f8529bc4ce7a9a352ad7db3eeaa6a66e2dd4ec37a"
   end
 
   resource "markupsafe" do
-    url "https://files.pythonhosted.org/packages/7e/99/7690b6d4034fffd95959cbe0c02de8deb3098cc577c67bb6a24fe5d7caa7/markupsafe-3.0.3.tar.gz"
-    sha256 "722695808f4b6457b320fdc131280796bdceb04ab50fe1795cd540799ebe1698"
+    url "https://files.pythonhosted.org/packages/38/9b/e422a865e1d5d57d0e509b4e0bf1c1a70a7f6382c29a5aa428df994c8bc8/markupsafe-3.0.4.tar.gz"
+    sha256 "2e9ad7dd851bf45fab9f75cbff4cb493fee9979e8d8c7c9c3ee119022518edd6"
   end
 
   # setuptools is not bundled in python's ensurepip (PEP 632 removed it
@@ -76,12 +75,13 @@ class UhdOc < Formula
   # to 122.88 MS/s, adds new sample-rate brackets, and bypasses the FIR
   # filters above 70 MS/s. Host-side only (single file: ad9361_device.cpp).
   #
-  # Source:    https://github.com/MothMaux/uhd-oc (master @ 4c3086d, 5 cpp commits)
+  # Source:    https://github.com/MothMaux/uhd-oc (master @ 83d6440)
   #            771b74f Overclock allow
   #            c048216 FIR Filter fix      (rxfilt 11001100, rfir_factor=0)
   #            3480b60 Timing change removed (drop WIP +0x22 margin)
   #            f2af59b 104e6-122.88e6 Samplerates Fix (poke8 0x006 timing)
   #            4d276ea whoopsies           (missing semicolons)
+  #            83d6440 Fix 56-58msps streams sending incorrect samples
   # Canonical: gr4-lora/docs/ad9361-overclock.patch
   # Risks:     no FIR filtering above 70 MS/s, ADC rates >100 MS/s outside
   #            AD9361 spec, not validated by Analog Devices or Ettus.
@@ -89,46 +89,54 @@ class UhdOc < Formula
   patch :DATA
 
   def python3
-    "python3.14"
+    "python3.15"
   end
 
   def install
-    # Boost 1.89+ compatibility -- mirror upstream `uhd` formula. The
-    # `system` Boost component was renamed/removed; UHDConfig.cmake.in
-    # still lists it, breaking find_package(Boost) consumers.
-    inreplace "host/cmake/Modules/UHDConfig.cmake.in", /\s+system\n/, ""
-
     venv = virtualenv_create(buildpath/"venv", python3)
     venv.pip_install resources
     ENV.prepend_path "PYTHONPATH", venv.site_packages
 
     # UHD's host/lib/CMakeLists.txt adds `-flat_namespace` to libuhd
-    # on APPLE (line ~228 in 4.10.0.0). This is an obsolete workaround
-    # for a macOS linker quirk from the debian packaging era -- but today
-    # it triggers `brew audit` warnings (flat-namespace libraries).
-    # Remove the line so libuhd links with the default two-level
-    # namespace. The accompanying `-undefined,dynamic_lookup` line is
-    # also unnecessary for libuhd itself (it's a library, not an
-    # extension module) but we leave it alone to minimise the diff.
+    # on APPLE. This is an obsolete workaround for a macOS linker quirk
+    # from the debian packaging era -- but today it triggers `brew audit`
+    # warnings (flat-namespace libraries). Remove the line so libuhd
+    # links with the default two-level namespace. The accompanying
+    # `-undefined,dynamic_lookup` line is also unnecessary for libuhd
+    # itself (it's a library, not an extension module) but we leave it
+    # alone to minimise the diff.
     if OS.mac?
       inreplace "host/lib/CMakeLists.txt",
                 "    target_link_options(uhd PRIVATE \"-flat_namespace\")\n",
                 ""
     end
 
+    # UHD 4.11.0.0's log_add.hpp includes <uhd/utils/log_add_impl.hpp>,
+    # but the install list omits log_add_impl.hpp (fixed upstream after
+    # v4.11.0.0). Install it so consumers such as SoapyUHD compile.
+    inreplace "host/include/uhd/utils/CMakeLists.txt",
+              "    log_add.hpp\n",
+              "    log_add.hpp\n    log_add_impl.hpp\n"
+
     # ENABLE_SIM=OFF: disable the MPMD software simulator. It pulls in
-    # `host/python/simulator/setup.py` which imports setuptools (not in
-    # python's default venv per PEP 632), AND it causes `libuhd`
-    # itself to link against the Python framework via
-    # `UHD_LIB_ADD_PYTHON(uhd)` in host/lib/CMakeLists.txt -- which
-    # `brew audit` flags as a framework-link violation. The simulator
-    # target is for software-only MPMD testing and is irrelevant for
-    # UHD hardware use.
+    # the simulator Python package and causes `libuhd` itself to link
+    # against the Python framework via `UHD_LIB_ADD_PYTHON(uhd)` in
+    # host/lib/CMakeLists.txt -- which `brew audit` flags as a
+    # framework-link violation. The simulator target is for software-only
+    # MPMD testing and is irrelevant for UHD hardware use.
     args = %W[
+      -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON
+      -Dprotobuf_MODULE_COMPATIBLE=ON
+      -DGRPC_CPP_PLUGIN=#{formula_opt_bin("grpc")}/grpc_cpp_plugin
+      -DPYTHON_EXECUTABLE=#{venv.root}/bin/python
+      -DENABLE_DOXYGEN=OFF
+      -DENABLE_MANUAL=OFF
       -DENABLE_TESTS=OFF
       -DENABLE_SIM=OFF
       -DUHD_VERSION=#{version}-oc
     ]
+    args << "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-dead_strip_dylibs" if OS.mac?
+
     system "cmake", "-S", "host", "-B", "build", *args, *std_cmake_args
     system "cmake", "--build", "build"
     system "cmake", "--install", "build"
@@ -198,15 +206,6 @@ __END__
  const double ad9361_device_t::AD9361_CAL_VALID_WINDOW = 100e6;
  // Max bandwdith is due to filter rolloff in analog filter stage
  const double ad9361_device_t::AD9361_MIN_BW = 200e3;
-@@ -1217,7 +1217,7 @@
-     int vcodiv;
-
-     /* Iterate over VCO dividers until appropriate divider is found. */
--    int i = 1;
-+    int i = 0;
-     for (; i <= 6; i++) {
-         vcodiv  = 1 << i;
-         vcorate = rate * vcodiv;
 @@ -1489,17 +1489,24 @@
          divfactor    = 12;
          _tfir_factor = 2;
