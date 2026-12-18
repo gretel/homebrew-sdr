@@ -54,13 +54,6 @@ foundation for talking to any ADI hardware from userspace — over
 USB, over the network, or against a local sysfs tree. Installs the
 v0.x compatibility library for existing v0-API consumers.
 
-### [`libiio-v0-headers`](https://github.com/analogdevicesinc/libiio) — 0.26
-
-**Pinned:** [`analogdevicesinc/libiio` v0.26](https://github.com/analogdevicesinc/libiio/releases/tag/v0.26)
-
-libiio v0.x C headers (`include/iio.h`) for consumers that still
-compile against the v0 API and link the v1.0 compatibility library.
-
 ### [`libad9361-iio`](https://github.com/analogdevicesinc/libad9361-iio) — 0.4.0+git.20261023
 
 **Pinned:** [`analogdevicesinc/libad9361-iio` main @ 7d8e7ca](https://github.com/analogdevicesinc/libad9361-iio/commit/7d8e7cadd07636cafb7a87d6bcdcc4dd4fcca9b3)
@@ -92,21 +85,6 @@ at build time; no FPGA or firmware changes.
 **Conflicts with the stock `uhd` formula** — you must
 `brew uninstall uhd` first.
 
-### [`soapyplutopapr`](https://github.com/gretel/SoapyPlutoPAPR) — 0.2.2+git.20260610
-
-**Pinned:**
-[`gretel/SoapyPlutoPAPR` @ d48d4b9](https://github.com/gretel/SoapyPlutoPAPR/commit/d48d4b91ec49e5a4cebfe682df3dc85de84c03c3)
-on branch [`feat-setts`](https://github.com/gretel/SoapyPlutoPAPR/tree/feat-setts)
-(fork of [`F5OEO/SoapyPlutoPAPR`](https://github.com/F5OEO/SoapyPlutoPAPR), synced with
-[`pothosware/SoapyPlutoSDR`](https://github.com/pothosware/SoapyPlutoSDR) master @ fa4b7b0 + feat-setts @ e80d3c6)
-
-*Depends on: `libiio`, `libad9361-iio`*
-
-The `feat-setts` branch carries the full set of fixes: pothosware
-master (#76, #77), feat-setts (settings API, CS12, MTU adaptation,
-streaming improvements), F5OEO upstream (BB-rate ordering fix),
-and `tezuka` driver key. No inreplace patches needed.
-
 ### [`soapyuhd`](https://github.com/pothosware/SoapyUHD) — 0.4.2
 
 **Pinned:**
@@ -125,9 +103,3 @@ C++17, Boost-free, UHD 4.11 support). `--HEAD` is the gretel fork
 (C++20, target-scoped CMake, post-
 [gretel `76f6923`](https://github.com/gretel/SoapyUHD/commit/76f6923f4a2f3d1c92171d03b2b2b81022b35185)
 hot-path channel-count cache).
-
-### [`debloat`](https://github.com/gretel/homebrew-sdr) — 1.0.0
-
-Disables unnecessary macOS system daemons via a LaunchDaemon that
-re-applies `launchctl disable` at boot and hourly (works with SIP
-enabled). See `debloat.sh` for the service list.
